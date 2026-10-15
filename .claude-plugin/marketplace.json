@@ -1,0 +1,24 @@
+{
+  "name": "hxde",
+  "owner": {
+    "name": "huangken8511429"
+  },
+  "metadata": {
+    "description": "hxde development workflow plugin — spec, plan, build, review, ship pipeline"
+  },
+  "plugins": [
+    {
+      "name": "hxde",
+      "description": "hxde 開發流程 Plugin — 提供 point → spec → plan → pre-build → build → post-build → verify → review → ship 全流程編排，含 Git 自動化（分支建立、auto-commit）",
+      "source": "./",
+      "category": "development",
+      "author": {
+        "name": "huangken8511429"
+      },
+      "repository": "https://github.com/huangken8511429/hxde",
+      "license": "MIT",
+      "keywords": ["hxde", "workflow", "bdd", "spec-driven", "engineering-plan", "git-automation"],
+      "tags": ["pipeline", "orchestration", "git", "tdd", "bdd"]
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "name": "hxde",
+  "description": "hxde development workflow plugin — spec, plan, build, review, ship pipeline",
+  "author": {
+    "name": "huangken8511429"
+  },
+  "repository": "https://github.com/huangken8511429/hxde",
+  "license": "MIT",
+  "keywords": ["hxde", "workflow", "bdd", "spec-driven", "engineering-plan"],
+  "skills": "./skills",
+  "commands": "./commands"
+}
