@@ -1,0 +1,5 @@
+- [部署流程](deploy-flow.md) — 正式環境部署步驟與腳本位置
+- [部署指令備忘](deploy-notes.md) — 部署腳本的常用參數
+- [測試帳號設定](temp-test-account.md) — 驗收環境使用的測試帳號
+- [資料庫遷移紀錄](migration-history.md) — 2025 年資料庫遷移的歷史紀錄
+- [舊版打包筆記](old-packaging.md) — 已移除的打包流程

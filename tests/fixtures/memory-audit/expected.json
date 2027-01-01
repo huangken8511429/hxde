@@ -1,0 +1,44 @@
+{
+  "_comment": "audit_memory.py fixture 斷言來源。執行：--memory-dir memory --lessons lessons.md --project-root project --today 2027-01-01（路徑相對於本目錄所在的 repo 根時加上 tests/fixtures/memory-audit/ 前綴）。",
+  "args": {
+    "today": "2027-01-01",
+    "stale_days": 180,
+    "promote_threshold": 3
+  },
+  "summary": {
+    "broken_refs": 1,
+    "duplicate_candidates": 1,
+    "stale_candidates": 1,
+    "index_mismatch": 2,
+    "promote_candidates": 1,
+    "pending_lessons": 4
+  },
+  "broken_refs": {
+    "must_include_refs": ["docs/rollback-guide.md"],
+    "must_exclude_refs": ["scripts/deploy.sh", "deploy_app()"]
+  },
+  "duplicate_candidates": {
+    "must_include_pair": ["deploy-flow.md", "deploy-notes.md"]
+  },
+  "stale_candidates": {
+    "must_include_files": ["temp-test-account.md"],
+    "must_exclude_files": ["migration-history.md"]
+  },
+  "index_mismatch": {
+    "missing_file": ["old-packaging.md"],
+    "unindexed_file": ["release-checklist.md"]
+  },
+  "promote_candidates": {
+    "groups": 1,
+    "min_size": 3,
+    "title_keyword": "Edit 前未先 Read 目標檔"
+  },
+  "pending_lessons": {
+    "count": 4,
+    "threshold_exceeded": false
+  },
+  "red_zone": {
+    "lessons.md": true,
+    "memory_files": false
+  }
+}
