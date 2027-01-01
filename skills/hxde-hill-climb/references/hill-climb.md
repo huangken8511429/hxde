@@ -38,8 +38,11 @@ session 行沒有 `slug` / `point` / `weight` / `route` / `stages`，凡是依�
 同一次 `/hxde-flow` 的 session 可能同時有 run 行與 session 行，兩者**不合併、不去重**，各依來源計。
 `sessions.jsonl` 不存在或是空的 → 該來源視為 0 筆，不報錯。
 
-**新 trace**（§9 第 7 條資料門檻的計數單位）= watermark 之後的新 run **加上**新 session
-（兩者都用 `ts` 跟 watermark 比）；union 後 < 5 就停。feedback 照舊不計入門檻。
+**新 trace**（§9 第 7 條資料門檻的計數單位）= watermark 之後的新 run **加上**新 session；union 後 < 5 就停。
+feedback 照舊不計入門檻。run 用 `ts` 跟 watermark 比；session 用 `captured_at`（該 `run_id` 第一次寫入
+sessions.jsonl 的時間）跟 watermark 比，沒有 `captured_at` 的舊行（extractor_version 1）才退回用 `ts`。
+這樣 retro 之後才 `--backfill` 的歷史 transcript（`ts` 早於 watermark）仍會在下一輪被計入；
+已經被計入過的 session 重跑 extractor 時 `captured_at` 不變，不會被重複計入。
 
 ## 2. State — `.hxde/hill-climb/state.json`
 
@@ -51,7 +54,7 @@ session 行沒有 `slug` / `point` / `weight` / `route` / `stages`，凡是依�
 }
 ```
 
-- `watermark`：上次 retro 處理到的時間點；本輪只看其後的 run 與 session（都以 `ts` 比較）。
+- `watermark`：上次 retro 處理到的時間點；本輪只看其後的 run（以 `ts` 比較）與 session（以 `captured_at` 比較，缺少時用 `ts`，見 §1c）。
 - `open_proposals`：已提出但尚未採納/關閉的提案，避免重複提。
 
 ## 3. Diagnose — 「系統性」判定
@@ -126,7 +129,7 @@ gate 在 run 內抓到 = failure tag；人事後抓到 = feedback kind。
 | `parallel_speedup` 持平於 ~1 **且** trace 的 `phases[]` 顯示 `parallel_group` 皆為單元素（可平行集未被使用）、或 plan 的 Dependency Graph 過度串鏈 | plan skill / dependency graph 規則 | 💡 提案平行化候選：指出可平行的 phase 組、放寬過度串鏈的依賴標註 |
 
 > 映射到 `/skill-engineering`、`/memory-engineering` 的提案只是「建議使用者執行」——兩者都是
-> `disable-model-invocation: true`，hill-climb **不自動呼叫**（§9 第 6 條）。本表必須涵蓋
+> `disable-model-invocation: true`，hill-climb **不自動呼叫**（與 §9 第 6 條「不自動套用」同一原則）。本表必須涵蓋
 > run-trace.md Failure Taxonomy enum 的每一個 tag（`run-trace-extensions.md` 的同步義務）。
 
 回饋 taxonomy（`feedback.jsonl` 的 `kind`）→ 改進目標：
@@ -309,6 +312,6 @@ post_ship_defect_rate =
 4. **每條提案附驗證方式**（skill-eval / re-point / skill-audit）。
 5. **每輪更新 metrics 並對照趨勢**。
 6. **不自動套用** — 採納提案走 `/hxde-flow`（dogfooding）。退步 gate 是「能否採納」的客觀前置，**不**取代人最終拍板。
-7. **資料不足（新 trace < 5）就停** — 新 trace = watermark 之後的新 run 加上新 session（runs ∪ sessions，都以 `ts` 比較，見 §1c）；feedback 不計入。
+7. **資料不足（新 trace < 5）就停** — 新 trace = watermark 之後的新 run 加上新 session（runs ∪ sessions；run 以 `ts`、session 以 `captured_at` 比較，見 §1c）；feedback 不計入。
 8. **棘輪 append-only** — regression set 只增不減；`retired` 僅人工 + reason 且不刪檔（見 §5.5.3）。
 9. **採納前必過退步 gate** — 已修好的 ≥ 門檻通過且不低於上輪 baseline，否則不採納（見 §5.5.2）。

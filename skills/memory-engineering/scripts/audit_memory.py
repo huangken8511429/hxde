@@ -14,6 +14,7 @@ Exit code：0 = 體檢完成（不論有無發現）；2 = 輸入路徑不存在
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import subprocess
@@ -319,9 +320,21 @@ def collect_claude_md(path: Path, sources: list, entries: list) -> None:
         entries.append(make_entry("claude_md", path, section["title"], section["body"], section["line"], {}))
 
 
+def fingerprint(text: str) -> str:
+    """條目指紋：去掉尾端空白後取 sha256，讓檔尾追加新條目不會改變前一條的指紋。"""
+    return hashlib.sha256(text.rstrip().encode("utf-8", "surrogateescape")).hexdigest()
+
+
 def collect_lessons(path: Path, sources: list, lessons: list) -> None:
-    sources.append(classify_source(path, "lessons"))
-    _, sections = split_sections(read_text(path))
+    source = classify_source(path, "lessons")
+    preamble, sections = split_sections(read_text(path))
+    # 舊條目原文基準：Phase 5 以同一組指紋逐條比對，確認舊條目未變、新內容只在檔尾。
+    source["preamble_sha256"] = fingerprint(preamble)
+    source["entry_fingerprints"] = [
+        {"line": s["line"], "title": s["title"], "sha256": fingerprint(f"{s['title']}\n{s['body']}")}
+        for s in sections
+    ]
+    sources.append(source)
     for section in sections:
         entry = make_entry("lessons", path, section["title"], section["body"], section["line"], {})
         text = f"{section['title']}\n{section['body']}".lower()

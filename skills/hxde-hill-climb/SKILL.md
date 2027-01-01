@@ -33,7 +33,8 @@ description: >
 
 retro 對**空湖**沒有意義。開跑前先看 `.hxde/traces/runs.jsonl` 與 `.hxde/traces/sessions.jsonl`：
 
-- 「新 trace」= 自上次 watermark 後的新 run **加上**新 session（runs ∪ sessions，都用 `ts` 跟 watermark 比；
+- 「新 trace」= 自上次 watermark 後的新 run **加上**新 session（runs ∪ sessions；run 用 `ts`、session 用
+  `captured_at`（第一次寫入時間，舊行缺少時用 `ts`）跟 watermark 比，事後 backfill 的 session 也會計入；
   任一檔不存在就當 0 筆）。union 後**新 trace < 5 筆** → 輸出「資料不足，建議累積更多 run 再跑」，停。
 - 有足量資料（建議累積 ~15–30 條真實 run、含數條失敗）才有得爬。
 

@@ -147,7 +147,7 @@ Stage 分類（standard / plugin-default / flow-inline）、各 stage 工具範�
 |------|------|
 | [docs/architecture.md](docs/architecture.md) | Plugin 結構、stage 分類、weight class 詳解、flow 路由、參考文件索引 |
 | [docs/consumer-guide.md](docs/consumer-guide.md) | 提供 stage skill、專案知識庫、輔導工具 |
-| [docs/hooks.md](docs/hooks.md) | Point gate、auto-commit marker schema、狀態看板 |
+| [docs/hooks.md](docs/hooks.md) | Point gate、auto-commit marker schema、狀態看板、Session Capture |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | 修改 plugin 本體：設定分層、本地 lint、CI、dogfood evals |
 | [skills/README.md](skills/README.md) | 隨附的 Skill Engineering 工具組 |
 

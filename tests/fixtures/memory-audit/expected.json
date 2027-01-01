@@ -40,5 +40,9 @@
   "red_zone": {
     "lessons.md": true,
     "memory_files": false
+  },
+  "lessons_fingerprints": {
+    "_comment": "lessons.md 的 sources 列必須帶 entry_fingerprints（每個 ## 條目一筆）與 preamble_sha256；lint 另在暫存副本驗證：檔尾追加後舊指紋原樣保留為前綴，改寫舊條目則該條指紋改變。",
+    "entries": 5
   }
 }

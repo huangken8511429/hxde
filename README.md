@@ -147,7 +147,7 @@ Three coaching tools ship fully decoupled from `/hxde-flow` — they emit ✅ / 
 |-----|---------------|
 | [docs/architecture.md](docs/architecture.md) | Plugin structure, stage taxonomy, weight classes in depth, flow routing, reference index (zh-TW) |
 | [docs/consumer-guide.md](docs/consumer-guide.md) | Providing stage skills, project knowledge base, advisory tools (zh-TW) |
-| [docs/hooks.md](docs/hooks.md) | Point gate, auto-commit marker schema, status dashboard (zh-TW) |
+| [docs/hooks.md](docs/hooks.md) | Point gate, auto-commit marker schema, status dashboard, Session Capture (zh-TW) |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Working on the plugin itself: settings layering, local lint, CI, dogfood evals (zh-TW) |
 | [skills/README.md](skills/README.md) | The bundled Skill Engineering toolkit (zh-TW) |
 

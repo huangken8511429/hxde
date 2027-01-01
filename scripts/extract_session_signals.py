@@ -40,7 +40,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-EXTRACTOR_VERSION = 1
+EXTRACTOR_VERSION = 2
 SKIP_MARKER = "skip-session-capture"
 EXCERPT_MAX = 200
 PER_KIND_LIMIT = 50
@@ -80,11 +80,49 @@ CORRECTION_KEYWORDS = (
     "not what",
 )
 
+REDACTED = "[REDACTED]"
+
+# 敏感 key 名稱（JSON / YAML / env / 賦值皆適用）。只從「詞首」開始比對、前後綴長度設上限，
+# 避免在 tool 輸出的長 base64 / 長字串上回溯爆量（1MB 輸入仍在秒內完成）。
+# 引號值缺少收尾引號（例如輸出被截斷）時遮到行尾。
+_SECRET_KEY = (
+    r"[A-Za-z0-9_.-]{0,40}"
+    r"(?:passw(?:or)?d|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|credential)"
+    r"[A-Za-z0-9_.-]{0,40}"
+)
+
+
+def _keep_quotes(m: re.Match) -> str:
+    value = m.group(2)
+    if len(value) >= 2 and value[0] in "\"'" and value[-1] == value[0]:
+        return f"{m.group(1)}{value[0]}{REDACTED}{value[0]}"
+    return f"{m.group(1)}{REDACTED}"
+
+
+# 依序套用：PEM 區塊 → key/value → Authorization 標頭 → 裸 Bearer → 各家固定前綴 token。
+# PEM 沒有 END 行（例如輸出本身被截斷）時遮到字串結尾。
 SECRET_PATTERNS = (
-    re.compile(r"sk-[A-Za-z0-9_-]{16,}"),
-    re.compile(r"ghp_[A-Za-z0-9]{20,}"),
-    re.compile(r"AKIA[0-9A-Z]{16}"),
-    re.compile(r"(?i)(password|passwd|secret|token)\s*[=:]\s*\S+"),
+    (re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\Z)"), REDACTED),
+    (
+        re.compile(
+            r"(?i)([\"']?(?<![A-Za-z0-9_.-])" + _SECRET_KEY + r"[\"']?[ \t]*[:=][ \t]*)"
+            r"(?!\[REDACTED\])(\"[^\"\n]*\"?|'[^'\n]*'?|[^\s,;\"'}\]]+)"
+        ),
+        _keep_quotes,
+    ),
+    (
+        re.compile(
+            r"(?i)(\bauthorization[\"']?[ \t]*[:=][ \t]*[\"']?(?:(?:bearer|basic|token|digest)[ \t]+)?)"
+            r"(?!\[REDACTED\])([^\s\"',;}]+)"
+        ),
+        lambda m: m.group(1) + REDACTED,
+    ),
+    (re.compile(r"(?i)\b(bearer[ \t]+)(?!\[REDACTED\])[A-Za-z0-9._~+/=-]{8,}"), lambda m: m.group(1) + REDACTED),
+    (re.compile(r"github_pat_[A-Za-z0-9_]{20,}"), REDACTED),
+    (re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}"), REDACTED),
+    (re.compile(r"xox[baprs]-[A-Za-z0-9-]{10,}"), REDACTED),
+    (re.compile(r"sk-[A-Za-z0-9_-]{16,}"), REDACTED),
+    (re.compile(r"(?:AKIA|ASIA)[0-9A-Z]{16}"), REDACTED),
 )
 
 
@@ -109,8 +147,9 @@ def err(msg: str) -> None:
 
 
 def sanitize(text: str) -> str:
-    for pat in SECRET_PATTERNS:
-        text = pat.sub("[REDACTED]", text)
+    # 先去敏、再壓換行、最後截斷：PEM 等跨行樣式必須在壓換行前比對。
+    for pat, repl in SECRET_PATTERNS:
+        text = pat.sub(repl, text)
     text = re.sub(r"\s*[\r\n]+\s*", " ", text).strip()
     # Python 的字串切片以 Unicode 字元計，中文不會被切成半個 byte。
     return text[:EXCERPT_MAX]
@@ -338,9 +377,37 @@ def acquire_lock(lock: Path, deadline: Deadline) -> bool:
         time.sleep(0.05)
 
 
+def ensure_gitignore(traces: Path) -> None:
+    """traces/ 可能含對話片段；沒有 .gitignore 就建一份（內容 `*`），避免 trace 被 commit。已存在則不動。"""
+    gi = traces / ".gitignore"
+    if gi.exists():
+        return
+    try:
+        fd = os.open(str(gi), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+    except OSError:
+        return
+    try:
+        os.write(fd, b"*\n")
+    finally:
+        os.close(fd)
+
+
+def with_captured_at(row: dict, captured_at: str) -> dict:
+    """把 captured_at 放在 ts 之後，讓欄位順序與 run-trace.md 的 schema 一致。"""
+    out: dict = {}
+    for k, v in row.items():
+        if k == "captured_at":
+            continue
+        out[k] = v
+        if k == "ts":
+            out["captured_at"] = captured_at
+    return out
+
+
 def upsert(cwd: Path, row: dict, deadline: Deadline) -> bool:
     traces = cwd / ".hxde" / "traces"
     traces.mkdir(parents=True, exist_ok=True)
+    ensure_gitignore(traces)
     target = traces / "sessions.jsonl"
     lock = traces / "sessions.jsonl.lock"
     tmp = traces / "sessions.jsonl.tmp"
@@ -354,9 +421,10 @@ def upsert(cwd: Path, row: dict, deadline: Deadline) -> bool:
         if target.exists():
             with target.open("r", encoding="utf-8", errors="surrogateescape") as fh:
                 existing = [ln.rstrip("\n") for ln in fh]
-        new_line = json.dumps(row, ensure_ascii=False)
-        out: list[str] = []
-        placed = False
+        # captured_at = 這個 run_id 第一次寫入的時間；重跑同一個 session 時沿用舊值。
+        # hill-climb 用它跟 watermark 比，事後 backfill 的舊 session 也會被當成新 trace。
+        captured_at = now_iso()
+        parsed: list[tuple[str, object]] = []
         for ln in existing:
             if ln == "":
                 continue
@@ -365,9 +433,16 @@ def upsert(cwd: Path, row: dict, deadline: Deadline) -> bool:
                 obj = json.loads(ln)
                 if isinstance(obj, dict):
                     rid = obj.get("run_id")
+                    if rid == row["run_id"] and isinstance(obj.get("captured_at"), str) and obj["captured_at"]:
+                        captured_at = obj["captured_at"]
             except ValueError:
                 # 別人的資料即使格式壞了也不由本 script 刪除，原樣保留。
                 pass
+            parsed.append((ln, rid))
+        new_line = json.dumps(with_captured_at(row, captured_at), ensure_ascii=False)
+        out: list[str] = []
+        placed = False
+        for ln, rid in parsed:
             if rid == row["run_id"]:
                 if not placed:
                     out.append(new_line)

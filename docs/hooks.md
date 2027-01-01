@@ -146,8 +146,15 @@ uv run scripts/extract_session_signals.py --backfill ~/.claude/projects/<encoded
 `{"processed":N,"written":M,"skipped":K}`。其他選項：`--transcript <path> --cwd <dir> [--session-id <id>]`
 處理單一檔案；`--dry-run` 只印出會寫的行，不寫檔。完整說明見 `--help`。
 
-**隱私**：trace 只存訊號的 excerpt，每段最多 200 字元。寫入前會做基本去敏：
-常見 token 樣式（`sk-…`、`ghp_…`、`AKIA…`）與 `password` / `secret` / `token` 這類
-`key=value` 會換成 `[REDACTED]`。這只是基本防護，不保證抓到所有機敏資料。
+backfill 可以在任何時候跑：每一行帶 `captured_at`（該 session 第一次寫入的時間），hill-climb 用它
+跟 watermark 比，所以 retro 之後才補登的舊 session 也會進下一輪的窗口；同一個 session 重跑時
+`captured_at` 不變，不會被重複計入。
+
+**隱私**：trace 只存訊號的 excerpt，每段最多 200 字元，先去敏再截斷。會換成 `[REDACTED]` 的樣式：
+`password` / `secret` / `token` / `api_key` / `access_key` / `private_key` / `credential` 這類 key 的值
+（`key=value`、`key: value`、JSON 的 `"key": "value"`，含 `AWS_SECRET_ACCESS_KEY`、`AWS_ACCESS_KEY_ID`）、
+`Authorization:` 標頭與 `Bearer <token>`、PEM 私鑰區塊（`-----BEGIN … PRIVATE KEY-----`）、
+`github_pat_…`、`ghp_…` / `gho_…`、`xox[baprs]-…`、`sk-…`、`AKIA…`。這只是基本防護，不保證抓到所有機敏資料。
 
 **gitignore 提示**：session trace 可能含對話片段，consumer 專案請在 `.gitignore` 加 `/.hxde/traces/`，不要把 trace commit 進 repo。
+extractor 第一次寫入時，若 `.hxde/traces/.gitignore` 不存在，會自動建立一份（內容 `*`）作為保底；已存在就不動。

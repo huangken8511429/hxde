@@ -26,13 +26,15 @@
 #      tests/fixtures/session-transcript/ in a mktemp project — no .hxde/
 #      → no sessions.jsonl; with .hxde/ → exactly 1 row matching
 #      expected.json (kind counts, outcome, human_interventions); rerun
-#      stays 1 row; --backfill → 2 rows; excerpts ≤200 chars with no
-#      sk-FAKE; hooks/capture-session.sh via stdin adds a row, and
+#      stays 1 row and keeps captured_at; traces/.gitignore is created;
+#      --backfill → 2 rows; excerpts ≤200 chars with none of the planted
+#      secrets; hooks/capture-session.sh via stdin adds a row, and
 #      HXDE_SKIP_SESSION_CAPTURE=1 adds none.
 #   9. audit_memory.py fixture self-test: against tests/fixtures/memory-audit/
 #      with --today 2027-01-01 — exit 0, valid JSON, finding counts and
-#      positive/negative assertions match expected.json, and the fixture
-#      tree checksum is unchanged (read-only).
+#      positive/negative assertions match expected.json, lessons
+#      entry_fingerprints survive a tail append (scratch copy) and break on
+#      a rewrite, and the fixture tree checksum is unchanged (read-only).
 
 set -uo pipefail
 
@@ -352,13 +354,26 @@ PY
     echo "$out" | sed 's/^/     /'
   fi
 
-  # A second run of the same session must replace its row, not append one.
+  # traces/ may hold conversation excerpts, so the first write drops a
+  # .gitignore ("*") next to sessions.jsonl.
+  if [ "$(cat "$tmpst/.hxde/traces/.gitignore" 2>/dev/null)" = "*" ]; then
+    ok "$EXTRACTOR creates .hxde/traces/.gitignore (*) on first write"
+  else
+    fail "$EXTRACTOR did not create .hxde/traces/.gitignore containing *"
+  fi
+
+  # A second run of the same session must replace its row, not append one,
+  # and keep the first-write captured_at (hill-climb's watermark key).
+  captured_of() { python3 -c 'import json,sys;print(json.loads(open(sys.argv[1]).readline()).get("captured_at",""))' "$1" 2>/dev/null; }
+  ca_before="$(captured_of "$sessions")"
+  sleep 1
   python3 "$EXTRACTOR" --transcript "$PLUGIN_ROOT/$ST_FIXTURE/$ST_ID1.jsonl" --cwd "$tmpst" >/dev/null 2>&1
   n="$(line_count "$sessions")"
-  if [ "$n" -eq 1 ]; then
-    ok "$EXTRACTOR rerun is idempotent (still 1 row)"
+  ca_after="$(captured_of "$sessions")"
+  if [ "$n" -eq 1 ] && [ -n "$ca_before" ] && [ "$ca_before" = "$ca_after" ]; then
+    ok "$EXTRACTOR rerun is idempotent (still 1 row, captured_at kept)"
   else
-    fail "$EXTRACTOR rerun: expected 1 row, got $n"
+    fail "$EXTRACTOR rerun: expected 1 row with unchanged captured_at, got $n row(s), captured_at '$ca_before' -> '$ca_after'"
   fi
 
   python3 "$EXTRACTOR" --backfill "$PLUGIN_ROOT/$ST_FIXTURE" --cwd "$tmpst" >/dev/null 2>&1
@@ -370,14 +385,23 @@ PY
     fail "$EXTRACTOR --backfill: expected exit 0 and 2 rows, got exit $rc and $n row(s)"
   fi
 
-  # The fixture plants a fake secret and an over-long error, so a leak or a
-  # missing truncation shows up here rather than in a real user's trace file.
-  out="$(python3 - "$sessions" <<'PY' 2>&1
+  # The fixture plants fake secrets (JSON/YAML keys, env, Authorization/Bearer,
+  # PEM, github/slack/openai-style tokens) and an over-long error, so a leak or
+  # a missing truncation shows up here rather than in a real user's trace file.
+  out="$(python3 - "$sessions" "$ST_FIXTURE/expected.json" <<'PY' 2>&1
 import json, sys
 raw = open(sys.argv[1], encoding="utf-8").read()
+exp = json.load(open(sys.argv[2], encoding="utf-8"))["transcripts"]
 errs = []
 if "sk-FAKE" in raw:
     errs.append("sessions.jsonl contains sk-FAKE (secret not redacted)")
+for t in exp.values():
+    for secret in t.get("secrets_must_not_appear", []):
+        if secret in raw:
+            errs.append(f"sessions.jsonl contains {secret!r} (secret not redacted)")
+want = sum(t.get("redacted_min", 0) for t in exp.values())
+if raw.count("[REDACTED]") < want:
+    errs.append(f"[REDACTED] appears {raw.count('[REDACTED]')} time(s), expected >= {want}")
 for line in raw.splitlines():
     if not line.strip():
         continue
@@ -391,7 +415,7 @@ if errs:
 PY
 )"
   if [ $? -eq 0 ]; then
-    ok "$EXTRACTOR excerpts ≤200 chars and secrets redacted"
+    ok "$EXTRACTOR excerpts ≤200 chars and secrets redacted (expected.json secrets_must_not_appear)"
   else
     fail "$EXTRACTOR excerpt / redaction check failed:"
     echo "$out" | sed 's/^/     /'
@@ -518,6 +542,49 @@ PY
     ok "$AUDITOR output is valid JSON and matches $MA_FIXTURE/expected.json (counts + negative assertions)"
   else
     fail "$AUDITOR output does not match $MA_FIXTURE/expected.json:"
+    echo "$out" | sed 's/^/     /'
+  fi
+  # Lessons fingerprints are the Phase 5 baseline for "old entries unchanged,
+  # new content only at the tail". Check it on a scratch copy: a tail append
+  # must keep every old fingerprint as a prefix, a rewrite must break one.
+  cp "$MA_FIXTURE/lessons.md" "$tmpma/lessons.md"
+  printf '\n## 2027-01-01 已升級：Edit 前未先 Read 目標檔\n- 已產出 hook 提案。\n' >>"$tmpma/lessons.md"
+  python3 "$AUDITOR" --lessons "$tmpma/lessons.md" --project-root "$MA_FIXTURE/project" \
+    --today 2027-01-01 >"$tmpma/append.json" 2>/dev/null
+  sed 's/改檔前先 Read 一次/改檔前先讀一次/' "$MA_FIXTURE/lessons.md" >"$tmpma/rewrite.md"
+  python3 "$AUDITOR" --lessons "$tmpma/rewrite.md" --project-root "$MA_FIXTURE/project" \
+    --today 2027-01-01 >"$tmpma/rewrite.json" 2>/dev/null
+  out="$(python3 - "$tmpma/audit.json" "$tmpma/append.json" "$tmpma/rewrite.json" "$MA_FIXTURE/expected.json" <<'PY' 2>&1
+import json, sys
+def fps(path):
+    try:
+        data = json.load(open(path, encoding="utf-8"))
+    except Exception:
+        return None, None
+    for s in data.get("sources", []):
+        if s.get("type") == "lessons":
+            return s.get("entry_fingerprints"), s.get("preamble_sha256")
+    return None, None
+exp = json.load(open(sys.argv[4], encoding="utf-8"))["lessons_fingerprints"]
+base, pre = fps(sys.argv[1])
+app, app_pre = fps(sys.argv[2])
+rew, _ = fps(sys.argv[3])
+errs = []
+if not isinstance(base, list) or len(base) != exp["entries"] or not pre:
+    errs.append(f"lessons entry_fingerprints: expected {exp['entries']} entries + preamble_sha256, got {base!r}")
+else:
+    if not app or app[: len(base)] != base or len(app) != len(base) + 1 or app_pre != pre:
+        errs.append("tail append changed an old fingerprint (or the new entry is missing)")
+    if not rew or [f["sha256"] for f in rew] == [f["sha256"] for f in base]:
+        errs.append("rewriting an old entry did not change its fingerprint")
+if errs:
+    print("\n".join(errs)); sys.exit(1)
+PY
+)"
+  if [ $? -eq 0 ]; then
+    ok "$AUDITOR lessons fingerprints: tail append keeps old entries, rewrite is detected"
+  else
+    fail "$AUDITOR lessons fingerprints check failed:"
     echo "$out" | sed 's/^/     /'
   fi
   if [ -n "$sum_before" ] && [ "$sum_before" = "$sum_after" ]; then

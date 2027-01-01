@@ -39,6 +39,7 @@ flow、`hxde-feedback`、`hxde-hill-climb` 一律**不寫**這個檔。
 | `run_id` | string | = Claude Code 的 session_id（UUID）；和 runs.jsonl 的 `<date>-<slug>-<seq>` 格式不會撞 |
 | `trigger` | const | 固定寫 `session`（只在本檔使用，**不**加進 runs.jsonl 的 trigger enum） |
 | `ts` | string | ISO-8601 UTC；transcript 最後一行帶 `timestamp` 的時間，拿不到就用萃取當下時間 |
+| `captured_at` | string | ISO-8601 UTC；這個 `run_id` **第一次**寫入 sessions.jsonl 的時間。重跑同一個 session 時沿用舊值，不更新。hill-climb 用它（不是 `ts`）跟 watermark 比，所以事後 backfill 的舊 session 也會被當成新 trace。extractor_version 1 的舊行沒有這個欄位，消費端改用 `ts` |
 | `started_at` | string | 選填；transcript 第一行帶 `timestamp` 的時間 |
 | `cwd` | string | 專案根目錄（hook stdin 的 `cwd`，或 backfill 的 `--cwd`） |
 | `transcript_path` | string | 原始 transcript 路徑，給 triage 回查用（transcript 可能已經被使用者刪掉，消費端要容錯） |
@@ -47,7 +48,7 @@ flow、`hxde-feedback`、`hxde-hill-climb` 一律**不寫**這個檔。
 | `outcome` | enum | `completed` / `interrupted` / `unknown`（判定規則見下） |
 | `signals[]` | array | `{kind, uuid, ts, excerpt, candidate?}`；`excerpt` ≤200 字、已去敏；只有 `correction-candidate` 帶 `candidate: true` |
 | `signals_truncated` | bool | 選填；signals 超過上限（每種 kind 50 筆）時寫 `true` |
-| `extractor_version` | int | 目前固定 `1`；transcript 格式適配改版時遞增 |
+| `extractor_version` | int | 目前是 `2`（`1` → `2`：新增 `captured_at`、擴充去敏樣式）；transcript 格式適配或 schema 改版時遞增 |
 
 **`signals[].kind` enum**（失敗類 = 會進 `failures[]`）：
 
@@ -69,7 +70,8 @@ flow、`hxde-feedback`、`hxde-hill-climb` 一律**不寫**這個檔。
 **寫入語意（runs.jsonl append-only 的明文例外）**：
 
 - 每個 `run_id` 最多一行。重跑時以 `run_id` 為鍵**原地取代**那一行：讀全檔，移除同 run_id 的行，
-  加入新行，寫到同目錄的暫存檔，再原子 rename。無法解析的既有行原樣保留。
+  加入新行，寫到同目錄的暫存檔，再原子 rename。無法解析的既有行原樣保留。取代時沿用舊行的 `captured_at`。
+- `.hxde/traces/` 沒有 `.gitignore` 時，extractor 第一次寫入會建立一份（內容 `*`），避免 trace 被 commit；已存在就不動。
 - 這是下方非協商規則第 2 條（append-only）的例外——第 2 條只適用 runs.jsonl。
   非協商規則第 6 條（schema 向後相容、additive）對 sessions.jsonl 同樣適用。
 - 目前進行中的對話還沒有 session 行：SessionEnd 才寫入。
