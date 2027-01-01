@@ -4,7 +4,7 @@
 > `docs/design/loop-engineering-design.md` Part 3。輸入是 Step 1 的 Run Trace
 > （`hxde-flow/references/run-trace.md`）。
 
-## 1. 輸入：Run Trace + 事後回饋（兩條流）
+## 1. 輸入：Run Trace + 事後回饋 + Session Trace（三條流）
 
 ### 1a. Run Trace（機器對流程的觀測）
 讀 `.hxde/traces/runs.jsonl`。關鍵欄位（完整 schema 見 run-trace.md）：
@@ -21,7 +21,28 @@
 
 **Collect 時以 LEFT JOIN on `run_id` 把回饋掛回 trace**：每筆 run 得到 `feedback[]`（可能為空）。
 這讓「當時 gate=PASS、outcome=shipped」的乾淨 run，若事後被回饋，也進入 retro 視野。
+JOIN 對象是 §1c 的 **union 後 trace 集合**（runs ∪ sessions）：session 的 `run_id` 就是 session_id，
+回饋行的 `trace_source: "session"` 標明它掛在 session 上（缺少時視為 `run`）。
 `kind` 與 failure taxonomy 的邊界見 §3.1。
+
+### 1c. Session Trace（一般對話的機器觀測）
+讀 `.hxde/traces/sessions.jsonl`（由 `scripts/extract_session_signals.py` 在 SessionEnd 寫入；
+schema 見 run-trace.md 的「Session Trace」段）。關鍵欄位：
+
+- `run_id`（= session_id）、`trigger`（固定 `session`）、`ts`、`outcome`（`completed` / `interrupted` / `unknown`）
+- `failures[]`（`tag` 一律 `unclassified`、`stage` 一律 `session`，等 triage）、`human_interventions`
+- `signals[]`（`kind` / `excerpt`；`correction-candidate` 帶 `candidate: true`）、`transcript_path`
+
+**Collect 時把 runs 和 sessions union 成同一個 trace 集合**，用 `trigger == "session"` 分辨來源。
+session 行沒有 `slug` / `point` / `weight` / `route` / `stages`，凡是依賴這些欄位的聚合與指標只算 runs（見 §7）。
+同一次 `/hxde-flow` 的 session 可能同時有 run 行與 session 行，兩者**不合併、不去重**，各依來源計。
+`sessions.jsonl` 不存在或是空的 → 該來源視為 0 筆，不報錯。
+
+**新 trace**（§9 第 7 條資料門檻的計數單位）= watermark 之後的新 run **加上**新 session；union 後 < 5 就停。
+feedback 照舊不計入門檻。run 用 `ts` 跟 watermark 比；session 用 `captured_at`（該 `run_id` 第一次寫入
+sessions.jsonl 的時間）跟 watermark 比，沒有 `captured_at` 的舊行（extractor_version 1）才退回用 `ts`。
+這樣 retro 之後才 `--backfill` 的歷史 transcript（`ts` 早於 watermark）仍會在下一輪被計入；
+已經被計入過的 session 重跑 extractor 時 `captured_at` 不變，不會被重複計入。
 
 ## 2. State — `.hxde/hill-climb/state.json`
 
@@ -33,7 +54,7 @@
 }
 ```
 
-- `watermark`：上次 retro 處理到的時間點；本輪只看其後的 run。
+- `watermark`：上次 retro 處理到的時間點；本輪只看其後的 run（以 `ts` 比較）與 session（以 `captured_at` 比較，缺少時用 `ts`，見 §1c）。
 - `open_proposals`：已提出但尚未採納/關閉的提案，避免重複提。
 
 ## 3. Diagnose — 「系統性」判定
@@ -42,7 +63,7 @@
 
 | 訊號 | 系統性門檻（建議預設） |
 |------|----------------------|
-| 同一 failure tag | 在窗口內 ≥ 3 次，或 ≥ 30% 的相關 run |
+| 同一 failure tag | 在窗口內 ≥ 3 次（runs ∪ sessions 合計），或 ≥ 30% 的相關 run（比率依來源分開算，見下） |
 | 同一 stage / phase 邊界反覆失敗 | ≥ 3 次 |
 | scope 不準（point verdict vs 實際 escalate） | ≥ 2 次同方向（連續低估或高估） |
 | verify-retry 撞上限 | 同一 root cause ≥ 2 次 |
@@ -50,6 +71,25 @@
 | **同一 `attributed_stage` 反覆被回饋** | ≥ 3 次 |
 
 每條診斷**必附**證據（`run_ids` 清單；回饋類附對應 `feedback_id`）。
+
+**runs ∪ sessions 的門檻計法**：
+
+- **次數類**門檻（≥ 3 次、≥ 2 次）在 union 上計算。
+- **比率類**門檻（≥ 30% 的相關 run）**依來源分開算**：runs 之間比、sessions 之間比，不跨來源混算——
+  免得大量 session 稀釋 run 的比率，反過來也一樣。任一來源達標即成立，報告註明是哪個來源達標。
+- 證據清單照舊列 `run_ids`，session 列它的 session_id（= `run_id`）；報告要標出每筆證據來自 run 還是 session。
+- 依賴 `stages` / `phases` / `point` 的訊號（stage 邊界、scope 不準、verify-retry）只有 runs 有，session 不參與。
+
+**session 的 `unclassified` triage（Collect 之後、Diagnose 之前）**：session 行的 `failures[].tag`
+一律是 `unclassified`，而且 **session 沒有 handoff**，所以不能走 §4 `unclassified` 列的 handoff 補標。改成：
+
+1. 依該 session 行的 `signals[].excerpt` 判斷；必要時 Read `transcript_path`。**transcript 檔不在**
+   （已被使用者刪掉）→ 只看 excerpt，判斷不出就維持 `unclassified`，不硬歸類。
+2. 在記憶體中歸類到正式 tag（含 `skill-noncompliance`、`knowledge-gap`），判準用 run-trace.md
+   Failure Taxonomy 的判準邊界段（含 `skill-defect` / `skill-noncompliance` / `knowledge-gap` 段與其適用範圍聲明）。
+3. `correction-candidate` 也在這一步判定是不是真的糾正；是 → 依內容歸類到正式 tag，否 → 丟棄，不計入任何統計。
+4. **triage 結果只寫進 proposals 報告**（證據段註明「session triage：原 `unclassified` → `<tag>`」），
+   **不寫回 sessions.jsonl**（維持 §9 第 1 條唯讀）。
 
 **多筆回饋去重**：
 - **比率類指標**（如 `post_ship_defect_rate`，§7）：以 **distinct `run_id`** 計（同一 run 3 筆回饋 = 1 個有缺陷的 run）。
@@ -78,13 +118,19 @@ gate 在 run 內抓到 = failure tag；人事後抓到 = feedback kind。
 | `contract-violation` | stage contract / handoff 模板 | 收緊必填欄位 + validator |
 | `spec-gap` | spec skill / clarify 規則 | 補澄清項、強化 spec 完整度檢查 |
 | `plan-gap` | plan skill / dependency graph 規則 | 修 phase 拆解或依賴標註 |
-| `skill-defect` | team skill | 立 eval case + 修 |
+| `skill-defect` | 該 skill → `/skill-engineering`（optimize lane，先過根因確認閘門） | 立 regression eval case（§5.5），交 `/skill-engineering` 優化 |
+| `skill-noncompliance` | **enforcement**（不是 skill 文字） | 提案 hook／script／checklist gate／觸發詞強化，讓被跳過的步驟在機械上跳不過去；**不得**把「把規則寫得更清楚」當成唯一手段 |
+| `knowledge-gap` | 記憶 → `/memory-engineering` | 提案寫入或整併專案／個人記憶（auto memory、CLAUDE.md 提案、lessons），經 memory-engineering 的確認閘門落地 |
 | `flaky` | verify / smoke | quarantine、標 xfail 並寫移除條件 |
 | `env` | kickoff / 環境文件 | 補環境前置檢查 |
 | `rule-conflict` | **規則來源本身**（flow SKILL.md / references / stage skill / 團隊 skill 的規則文字） | 標出互斥的兩條規則來源與行號；改其中一條，或在其一明文寫出例外與適用層級 |
 | `review-finding` 反覆（且集中於同類問題） | **上游產出者**：build skill / spec 完整度（依 finding 類型定位）。**不是 review skill**——review 抓到問題是它正常運作，不是缺陷 | 把重複出現的 finding 類型寫成 build skill 的 self-review checklist 項、或 spec 的必填檢查項 |
-| `unclassified` 佔比偏高 | **不是改進目標——是 triage 缺口** | ① 先回頭補標：依該 run 保留的 handoff 重新歸類到正式 tag（見 `run-trace.md` 的 Failure Taxonomy 段）；② 只有在補標時反覆確認**無**現有 tag 可歸，才進一步提案擴充 taxonomy（走該段的分層治理程序）。兩步有先後：沒做完 ① 不得跳到 ② |
+| `unclassified` 佔比偏高 | **不是改進目標——是 triage 缺口** | ① 先回頭補標：依該 run 保留的 handoff 重新歸類到正式 tag（見 `run-trace.md` 的 Failure Taxonomy 段）；② 只有在補標時反覆確認**無**現有 tag 可歸，才進一步提案擴充 taxonomy（走該段的分層治理程序）。兩步有先後：沒做完 ① 不得跳到 ②。**session 分支**：session 沒有 handoff，① 改用 §3 的「session 的 `unclassified` triage」（依 `signals[].excerpt`，必要時 Read `transcript_path`，檔案不在就只看 excerpt），結果只寫進 proposals，不寫回 sessions.jsonl |
 | `parallel_speedup` 持平於 ~1 **且** trace 的 `phases[]` 顯示 `parallel_group` 皆為單元素（可平行集未被使用）、或 plan 的 Dependency Graph 過度串鏈 | plan skill / dependency graph 規則 | 💡 提案平行化候選：指出可平行的 phase 組、放寬過度串鏈的依賴標註 |
+
+> 映射到 `/skill-engineering`、`/memory-engineering` 的提案只是「建議使用者執行」——兩者都是
+> `disable-model-invocation: true`，hill-climb **不自動呼叫**（與 §9 第 6 條「不自動套用」同一原則）。本表必須涵蓋
+> run-trace.md Failure Taxonomy enum 的每一個 tag（`run-trace-extensions.md` 的同步義務）。
 
 回饋 taxonomy（`feedback.jsonl` 的 `kind`）→ 改進目標：
 
@@ -183,24 +229,32 @@ gate 在 run 內抓到 = failure tag；人事後抓到 = feedback kind。
 每輪 retro append 一行，讓「hill」可量測：
 
 ```json
-{"ts":"2026-06-25T02:00:00Z","window_runs":18,"gate_first_pass_rate":0.72,"verify_retry_rate":0.22,"scope_accuracy":0.83,"mean_agents_per_run":5.1,"mean_wall_seconds":1840,"parallel_speedup":1.6,"human_intervention_rate":0.28,"post_ship_defect_rate":0.11,"mean_coverage":0.81,"regression_set_size":17,"regression_pass_rate":0.88,"by_tag":{"integration-mismatch":4,"scope-underestimate":3},"by_kind":{"post-ship-defect":2,"low-coverage":1}}
+{"ts":"2026-06-25T02:00:00Z","window_runs":18,"window_sessions":12,"gate_first_pass_rate":0.72,"verify_retry_rate":0.22,"scope_accuracy":0.83,"mean_agents_per_run":5.1,"mean_wall_seconds":1840,"parallel_speedup":1.6,"human_intervention_rate":0.28,"post_ship_defect_rate":0.11,"mean_coverage":0.81,"regression_set_size":17,"regression_pass_rate":0.88,"by_tag":{"integration-mismatch":4,"scope-underestimate":3},"by_kind":{"post-ship-defect":2,"low-coverage":1}}
 ```
 
 | 指標 | 定義 |
 |------|------|
+| `window_runs` | 窗口內（watermark 之後）的 run 數（runs.jsonl） |
+| `window_sessions` | int，窗口內的 session 數（sessions.jsonl）；無此檔或無 session → `0` |
 | `gate_first_pass_rate` | 各 stage gate 第一次就 PASS 的比率 |
 | `verify_retry_rate` | 進入 verify-retry 的 run 比率 |
 | `scope_accuracy` | point verdict 與實際是否 escalate 相符的比率 |
 | `mean_agents_per_run` | 平均 agent 數——**僅成本面參考**。吞吐面看 `parallel_speedup` 與 `mean_wall_seconds`，兩面搭配判讀；**不得單以 agents 數上升判定退步**（並行化本來就會推高 agents 數）|
 | `mean_wall_seconds` | 平均 wall-clock 秒數（來自 trace 的 `wall_seconds`，見 run-trace.md Stage Metrics）；分母 = 窗口內 outcome ∈ {shipped, done} 且**帶有** `wall_seconds` 的 run。無任何合格 run → `null` |
 | `parallel_speedup` | 同時帶有 `agent_seconds` 與 `wall_seconds` 的 run 之 `agent_seconds ÷ wall_seconds` 平均；**>1 表示並行有效**。無任何合格 run → `null` |
-| `human_intervention_rate` | 有人工中途介入的 run 比率 |
+| `human_intervention_rate` | (窗口內 `human_interventions > 0` 的 run 數 + `human_interventions > 0` 的 session 數) ÷ (`window_runs` + `window_sessions`)；分母為 0 時為 `null`。**口徑變更註記**：本欄位納入 session 的第一輪報告必須註記「human_intervention_rate 自本輪起納入 session，與前輪不可直接比較」，之後各輪照常比趨勢 |
 | `post_ship_defect_rate` | 事後缺陷率，定義見下方公式（分母為 0 時為 `null`）|
 | `mean_coverage` | 窗口內所有「帶 `coverage` 的 stage」的平均覆蓋率；無任何 coverage → `null` |
 | `regression_set_size` | 當輪 `status=active` 的 regression case 數（棘輪健康度，應單調不減；類比文章 0→17）|
 | `regression_pass_rate` | number 0..1，或 `null`。本輪退步 gate 執行時，`status=active` regression case 的通過率（含 §5.5.2 允許的「失敗重跑一次」後的最終結果）。`regression_set_size = 0` 時為 `null`，對齊 `post_ship_defect_rate`/`mean_coverage` 的「分母為 0 → null」慣例。**舊列（本欄位新增前寫入的行）可能缺此欄位**——讀取端視為「該輪資訊未知」，見 §5.5.2 的 baseline 相容規則，不可當作 0 或 1。公式：`(本輪跑過的 active case 中最終 PASS 的數量 ÷ 本輪跑過的 active case 總數)`，失敗 case 允許重跑一次，仍失敗才計入失敗。**寫入時機**：每輪 retro 步驟 4「Verify 改進 + 退步 Gate」計算一次，步驟 6「Measure」與其他 metrics 同一行、同時 append，不另開檔案或另一次寫入時機。|
-| `by_tag` | 本窗口各 failure tag 次數 |
+| `by_tag` | 本窗口各 failure tag 次數，在 runs ∪ sessions 上計數（開放 map；session 以 triage 後的 tag 計，未能歸類的計為 `unclassified`） |
+| `by_tag_session` | **可選**。只算 session 的各 failure tag 次數 |
 | `by_kind` | 本窗口各 feedback kind 次數 |
+
+**分母只算 runs 的指標**：`gate_first_pass_rate`、`verify_retry_rate`、`scope_accuracy`、
+`mean_agents_per_run`、時間指標（`mean_wall_seconds`、`parallel_speedup`）、`post_ship_defect_rate`、
+`mean_coverage`。session 沒有 stages、point 或 shipped/done outcome，本來就不在這些指標的範圍內，
+**不得**把 session 算進分母。只有 `human_intervention_rate` 與 `by_tag`（以及可選的 `by_tag_session`）納入 session。
 
 ### `post_ship_defect_rate` 公式
 
@@ -252,12 +306,12 @@ post_ship_defect_rate =
 
 ## 9. 非協商規則
 
-1. **唯讀 trace/feedback、只寫 proposal/metrics/state/regression/re-point（`.hxde/hill-climb/` 下）** — 不碰 `src/`、skill 本體、或 `points/`。
+1. **唯讀 runs/sessions/feedback（`runs.jsonl`、`sessions.jsonl`、`feedback.jsonl`）、只寫 proposal/metrics/state/regression/re-point（`.hxde/hill-climb/` 下）** — 不碰 `src/`、skill 本體、或 `points/`。
 2. **只對重複出現的模式立提案** — 一次性失敗不算系統性。
 3. **每條診斷附 run_ids 證據**。
 4. **每條提案附驗證方式**（skill-eval / re-point / skill-audit）。
 5. **每輪更新 metrics 並對照趨勢**。
 6. **不自動套用** — 採納提案走 `/hxde-flow`（dogfooding）。退步 gate 是「能否採納」的客觀前置，**不**取代人最終拍板。
-7. **資料不足（新 trace < 5）就停**。
+7. **資料不足（新 trace < 5）就停** — 新 trace = watermark 之後的新 run 加上新 session（runs ∪ sessions；run 以 `ts`、session 以 `captured_at` 比較，見 §1c）；feedback 不計入。
 8. **棘輪 append-only** — regression set 只增不減；`retired` 僅人工 + reason 且不刪檔（見 §5.5.3）。
 9. **採納前必過退步 gate** — 已修好的 ≥ 門檻通過且不低於上輪 baseline，否則不採納（見 §5.5.2）。

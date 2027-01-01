@@ -18,7 +18,7 @@
 - **Hooks as the underlying gate, not AI self-discipline**: a `PreToolUse` hook hard-blocks `Edit`/`Write` until a `points/*.md` report exists. The defense is implemented in the harness layer, not in a prompt you hope the model obeys.
 - **Isolated stages, allowlisted tools**: every standard stage runs in a fresh subagent with a strictly scoped tool list (e.g. verify and review cannot modify files; only ship may push). Stages hand off exclusively through `handoffs/` artifacts.
 - **Git lifecycle built in**: flow-inline `pre-build`/`post-build` create the branch automatically and commit once the gate passes, all following the bundled `git-conventions`.
-- **Run tracing and self-evolution**: every run writes a trace to `.hxde/traces/runs.jsonl`. `/hxde-trigger-dispatch` turns CI/PR events into flow intakes, and `/hxde-hill-climb` mines the traces for systemic defects and improvement proposals — every change stays human-gated.
+- **Run tracing and self-evolution**: every run writes a trace to `.hxde/traces/runs.jsonl`, and ordinary conversations also write a session trace to `.hxde/traces/sessions.jsonl` when they end (via `hooks/capture-session.sh`). `/hxde-trigger-dispatch` turns CI/PR events into flow intakes, `/hxde-hill-climb` mines the traces for systemic defects and improvement proposals, and knowledge gaps are routed to `/memory-engineering` — every change stays human-gated.
 - **Data-driven live status board**: `.hxde/status.html` renders all current flows as an interactive DAG + kanban, re-rendered by a hook whenever a subagent finishes — a mechanical projection of on-disk state, never hand-edited.
 
 ## Workflow
@@ -62,7 +62,7 @@ claude plugin list   # confirm
 claude --plugin-dir /path/to/hxde
 ```
 
-No environment variables required — the gate, subagent shells, and hooks all ship inside the plugin (`HXDE_SKIP_POINT_GATE` exists only as an escape hatch).
+No environment variables required — the gate, subagent shells, and hooks all ship inside the plugin (`HXDE_SKIP_POINT_GATE` and `HXDE_SKIP_SESSION_CAPTURE` exist only as escape hatches).
 
 ## Usage
 
@@ -102,10 +102,12 @@ hxde (this repo)                             consumer project
 │   spec / plan / build / verify /   │     │   ├── my-team-review/...     │
 │   review / ship — each tool-scoped │     │   └── my-team-ship/...       │
 │                                    │     │                              │
-│ hooks/    PreToolUse + SubagentStop│     │   # optional: replace the    │
-│   require-point.sh  (gate)         │     │   # flow-inline defaults     │
+│ hooks/    PreToolUse, SubagentStop,│     │   # optional: replace the    │
+│           SessionEnd               │     │   # flow-inline defaults     │
+│   require-point.sh  (gate)         │     │                              │
 │   auto-commit.sh    (opt-in)       │     │   ├── my-team-pre-build/     │
 │   render-status.sh  (dashboard)    │     │   └── my-team-post-build/    │
+│   capture-session.sh (sessions)    │     │                              │
 │                                    │     │                              │
 │ scripts/  lint-plugin.sh,          │     │ .hxde/knowledge/  (optional) │
 │           render_status.py         │     │ .hxde/evals/      (optional) │
@@ -125,6 +127,7 @@ Installing hxde makes the contract enforceable at runtime, not advisory:
 - **Point gate** (`PreToolUse`) — `hooks/require-point.sh` blocks `Edit` / `Write` / `MultiEdit` / `NotebookEdit` until a `points/*.md` report exists. Active only in projects that opted in (a `.hxde/` or `points/` directory exists); self-protection paths and escape hatches are built in.
 - **Auto-commit** (`SubagentStop`, opt-in) — `hooks/auto-commit.sh` takes over the post-build commit only when the flow writes a `mode: "hook"` marker; otherwise the flow-inline skill handles it.
 - **Status dashboard** (`SubagentStop`) — `hooks/render-status.sh` re-renders `.hxde/status.html` after every subagent; silent no-op outside hxde projects.
+- **Session capture** (`SessionEnd`) — `hooks/capture-session.sh` records failure signals from every session into `.hxde/traces/sessions.jsonl`; active only when a `.hxde/` directory exists, always exits 0, and can be skipped with `HXDE_SKIP_SESSION_CAPTURE=1` or `.hxde/skip-session-capture`.
 
 Scope rules, self-protection paths, escape hatches, and the auto-commit marker schema: [docs/hooks.md](docs/hooks.md).
 
@@ -144,7 +147,7 @@ Three coaching tools ship fully decoupled from `/hxde-flow` — they emit ✅ / 
 |-----|---------------|
 | [docs/architecture.md](docs/architecture.md) | Plugin structure, stage taxonomy, weight classes in depth, flow routing, reference index (zh-TW) |
 | [docs/consumer-guide.md](docs/consumer-guide.md) | Providing stage skills, project knowledge base, advisory tools (zh-TW) |
-| [docs/hooks.md](docs/hooks.md) | Point gate, auto-commit marker schema, status dashboard (zh-TW) |
+| [docs/hooks.md](docs/hooks.md) | Point gate, auto-commit marker schema, status dashboard, Session Capture (zh-TW) |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Working on the plugin itself: settings layering, local lint, CI, dogfood evals (zh-TW) |
 | [skills/README.md](skills/README.md) | The bundled Skill Engineering toolkit (zh-TW) |
 

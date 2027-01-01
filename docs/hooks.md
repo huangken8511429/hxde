@@ -1,6 +1,6 @@
 # Hooks 機制
 
-Plugin 透過兩條 harness hook 把流程契約落到 runtime 強制：一條檢查事前（point gate），一條接管事後（auto-commit）。另有一條非強制的 `SubagentStop` hook（`hooks/render-status.sh`）負責重渲染狀態看板，見下方「狀態看板」一節。三者都列在 `hooks/hooks.json`。
+Plugin 透過兩條 harness hook 把流程契約落到 runtime 強制：一條檢查事前（point gate），一條接管事後（auto-commit）。另有兩條非強制 hook：`SubagentStop` hook（`hooks/render-status.sh`）負責重渲染狀態看板，見下方「狀態看板」一節；`SessionEnd` hook（`hooks/capture-session.sh`）在一般對話結束時記錄 session trace，見下方「Session Capture」一節。四條都列在 `hooks/hooks.json`。
 
 ## 1. Point Gate（強制，always-on）
 
@@ -96,3 +96,65 @@ verdict、phase 卡原文與對應 mini-handoff 的 Files Changed / Risks 摘要
   （歷史 run）的**純函數**，由 `scripts/render_status.py` 唯讀產生。
   任何手動編輯都會在下次渲染被整頁覆蓋；看板不對就修狀態或修 script，
   不准改 HTML。
+
+## 4. Session Capture（自動，always-on）
+
+`SessionEnd` hook `hooks/capture-session.sh` 在每個 Claude Code session 結束時，
+從 transcript 萃取失敗訊號（user interrupt、hook denial、tool error、compaction、
+API error，以及標 `candidate: true` 的糾正候選句），寫成一行 session trace。
+這讓沒有跑 `/hxde-flow` 的一般對話也能被 `/hxde-hill-climb` 看見，
+knowledge-gap 類的結論再交給 `/memory-engineering` 處理。
+Hook 本身是薄殼，萃取邏輯都在 `scripts/extract_session_signals.py`。
+
+**觸發範圍**：只在 cwd 有 `.hxde/` 目錄時寫入，其他專案完全不受影響。
+這點和 §1 point gate 不同：point gate 認 `.hxde/` **或** `points/`，
+session capture **只認 `.hxde/`**，不認 `points/`。理由是 capture 要寫進
+`.hxde/traces/`，不應該替只有 `points/` 的專案憑空建立 `.hxde/` 目錄。
+
+**寫入位置**：`.hxde/traces/sessions.jsonl`，一個 session 一行，以 `run_id`
+（= session id）upsert——同一個 session 重跑只會留一行。欄位 schema 見
+`skills/hxde-flow/references/run-trace.md` 的「Session Trace」段。
+
+**Escape Hatch**（照評估順序）：
+
+```bash
+# 方式 A：env var（單一 session）
+export HXDE_SKIP_SESSION_CAPTURE=1
+
+# 方式 B：marker file（持久於專案）
+mkdir -p .hxde && touch .hxde/skip-session-capture
+```
+
+萃取器寫入前會再檢查一次 `.hxde/skip-session-capture`，
+所以手動跑 backfill 時 marker 一樣有效。
+
+**安全降級**：hook 永遠 exit 0，也不輸出 stdout，不會卡住或弄髒 session 結束畫面。
+
+- 沒有 `python3` → exit 0，本次不記錄。
+- 沒有 `jq` → cwd 改用 `$PWD`（萃取器會再從 stdin 讀 cwd）。
+- 找不到萃取器 script → exit 0，本次不記錄。
+- 萃取失敗 → stderr 印一行 `hxde capture-session: extraction failed (non-fatal)`，仍然 exit 0。
+- 萃取器有自己的時間預算（`--deadline-seconds`，預設 8 秒），超時就放棄本次寫入。
+
+**Backfill（補登既有 transcript）**：
+
+```bash
+uv run scripts/extract_session_signals.py --backfill ~/.claude/projects/<encoded-cwd> --cwd .
+```
+
+只處理該目錄**第一層**的 `*.jsonl`（不遞迴進 subagent 子目錄），最後在 stdout 印一行摘要
+`{"processed":N,"written":M,"skipped":K}`。其他選項：`--transcript <path> --cwd <dir> [--session-id <id>]`
+處理單一檔案；`--dry-run` 只印出會寫的行，不寫檔。完整說明見 `--help`。
+
+backfill 可以在任何時候跑：每一行帶 `captured_at`（該 session 第一次寫入的時間），hill-climb 用它
+跟 watermark 比，所以 retro 之後才補登的舊 session 也會進下一輪的窗口；同一個 session 重跑時
+`captured_at` 不變，不會被重複計入。
+
+**隱私**：trace 只存訊號的 excerpt，每段最多 200 字元，先去敏再截斷。會換成 `[REDACTED]` 的樣式：
+`password` / `secret` / `token` / `api_key` / `access_key` / `private_key` / `credential` 這類 key 的值
+（`key=value`、`key: value`、JSON 的 `"key": "value"`，含 `AWS_SECRET_ACCESS_KEY`、`AWS_ACCESS_KEY_ID`）、
+`Authorization:` 標頭與 `Bearer <token>`、PEM 私鑰區塊（`-----BEGIN … PRIVATE KEY-----`）、
+`github_pat_…`、`ghp_…` / `gho_…`、`xox[baprs]-…`、`sk-…`、`AKIA…`。這只是基本防護，不保證抓到所有機敏資料。
+
+**gitignore 提示**：session trace 可能含對話片段，consumer 專案請在 `.gitignore` 加 `/.hxde/traces/`，不要把 trace commit 進 repo。
+extractor 第一次寫入時，若 `.hxde/traces/.gitignore` 不存在，會自動建立一份（內容 `*`）作為保底；已存在就不動。

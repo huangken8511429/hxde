@@ -121,6 +121,15 @@ phase loop 收斂後（所有 phase gate 判定與 conflict detection 完成）�
 {"run_id":"2026-06-25-member-export-01","slug":"member-export","ts":"2026-06-25T14:40:00Z","trigger":"manual","point":{"verdict":"PASS-BUILD-WITH-VERIFY","score":11,"dimensions":{"requirement_clarity":1,"domain_rule_complexity":1,"impact_radius":3,"contract_schema_change":3,"regression_risk":3,"knowledge_dependency":0}},"weight":"Lightweight","route":"point -> build -> verify -> review-ship","stages":[{"stage":"build","skill":"team-build","gate":"PASS","retries":0,"agents":1},{"stage":"verify","skill":"team-verify","gate":"PASS","retries":0,"agents":1}],"failures":[],"human_interventions":0,"outcome":"shipped"}
 ```
 
+### 範例（session 行，`sessions.jsonl`）
+
+schema 權威在 `run-trace.md` 的「Session Trace」段；本例只示意一行完整 JSON（沒有 `slug`、`point`、
+`weight`、`route`、`stages`）：
+
+```json
+{"run_id":"a1b2c3d4-0000-4000-8000-000000000001","trigger":"session","ts":"2027-01-01T10:42:00Z","captured_at":"2027-01-01T10:42:03Z","started_at":"2027-01-01T10:05:00Z","cwd":"<project-root>","transcript_path":"<transcript-dir>/a1b2c3d4-0000-4000-8000-000000000001.jsonl","failures":[{"tag":"unclassified","stage":"session","note":"user-interrupt ×1: [Request interrupted by user]"},{"tag":"unclassified","stage":"session","note":"tool-error ×2: Error: file not found: src/config.ts"}],"human_interventions":1,"outcome":"completed","signals":[{"kind":"user-interrupt","uuid":"u-0007","ts":"2027-01-01T10:20:00Z","excerpt":"[Request interrupted by user]"},{"kind":"tool-error","uuid":"u-0011","ts":"2027-01-01T10:25:00Z","excerpt":"Error: file not found: src/config.ts"},{"kind":"tool-error","uuid":"u-0013","ts":"2027-01-01T10:26:00Z","excerpt":"Error: file not found: src/config.ts"},{"kind":"compaction","uuid":"u-0020","ts":"2027-01-01T10:30:00Z","excerpt":"context compacted"},{"kind":"correction-candidate","uuid":"u-0024","ts":"2027-01-01T10:35:00Z","excerpt":"不對，這個專案用 pnpm 不是 npm","candidate":true}],"extractor_version":2}
+```
+
 ## Retention 與事後回饋的張力（v1 已知限制）
 
 > ⚠️ 乾淨 ship 的 run **在當下**看似無學習價值，但事後可能透過 `feedback.jsonl` 取得回饋
@@ -138,8 +147,9 @@ phase loop 收斂後（所有 phase gate 判定與 conflict detection 完成）�
 - **additive**：本 enum 只增不改。既有 tag 的拼寫與意義一字未變
 - **舊 trace 仍合法**：`.hxde/traces/runs.jsonl` 既有紀錄**不需回填、不需遷移**。
   舊 run 沒有後來才加的 tag 是正常的，不是資料缺陷
-- **無 schema 校驗器**：`hooks/` 與 `scripts/` 對本 enum 零消費點，
-  新增 tag 不會讓任何工具報錯（代價：漏同步也不會報錯，見下方同步義務）
+- **無 schema 校驗器**：`scripts/extract_session_signals.py` 是 `hooks/` 與 `scripts/` 下唯一寫出
+  tag 字面值的程式，而且只會寫 `unclassified`（session 行的 `failures[].tag`）；除此之外沒有任何工具
+  讀寫或校驗本 enum。新增 tag 不會讓任何工具報錯（代價：漏同步也不會報錯，見下方同步義務）
 - `by_tag` 是**開放 map**（見上方前向相容條款），統計端以實際出現的 tag 為準
 - fallback 行為不變：未帶 tag 一律補 `unclassified`；新增 tag 不會成為新的 fallback
 

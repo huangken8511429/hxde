@@ -1,0 +1,54 @@
+{
+  "_comment": "Assertion source for scripts/extract_session_signals.py (lint section 8 and phase smoke). Keys of 'transcripts' are fixture file names; run_id defaults to the file stem unless a session_id is given.",
+  "extractor_version": 2,
+  "transcripts": {
+    "a1b2c3d4-0000-4000-8000-000000000001.jsonl": {
+      "run_id": "a1b2c3d4-0000-4000-8000-000000000001",
+      "outcome": "interrupted",
+      "human_interventions": 2,
+      "counts": {
+        "user-interrupt": 2,
+        "hook-denial": 1,
+        "tool-error": 5,
+        "api-error": 2,
+        "compaction": 1,
+        "correction-candidate": 2
+      },
+      "failure_kinds": [
+        "user-interrupt",
+        "hook-denial",
+        "tool-error",
+        "api-error"
+      ],
+      "signals_truncated": false,
+      "started_at": "2027-01-01T10:00:01.000Z",
+      "ts": "2027-01-01T10:00:19.000Z",
+      "redacted_min": 16,
+      "_secrets_comment": "uuid a1b2c3d4-line-0008b 的三個 tool_result 各放一組假 secret（JSON/YAML key、env、Authorization/Bearer、PEM、github_pat_/ghp_/gho_、xoxb-、sk-）；遮罩後 sessions.jsonl 不得出現下列任何字串，且 [REDACTED] 至少 redacted_min 次。",
+      "secrets_must_not_appear": [
+        "FAKEaccess0001", "FAKEapikey0002", "FAKEyamlpw0004", "FAKEyamltok0005", "FAKEspaced0006",
+        "FAKEawssecret0007", "AKIAFAKEFAKEFAKE0008", "FAKEbearer0009abc", "FAKEbearer0011xyz",
+        "MIIFAKEPEM0012", "AAAAFAKEPEMLINE", "FAKE0014", "FAKE0015", "FAKE0016", "FAKE0017", "FAKE0018",
+        "sk-FAKE"
+      ]
+    },
+    "a1b2c3d4-0000-4000-8000-000000000002.jsonl": {
+      "run_id": "a1b2c3d4-0000-4000-8000-000000000002",
+      "outcome": "completed",
+      "human_interventions": 0,
+      "counts": {
+        "user-interrupt": 0,
+        "hook-denial": 0,
+        "tool-error": 0,
+        "api-error": 0,
+        "compaction": 0,
+        "correction-candidate": 0
+      },
+      "failure_kinds": [],
+      "signals_truncated": false,
+      "started_at": "2027-01-01T11:00:01.000Z",
+      "ts": "2027-01-01T11:00:04.000Z",
+      "redacted_min": 0
+    }
+  }
+}
