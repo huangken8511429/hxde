@@ -1,0 +1,47 @@
+{
+  "_comment": "Assertion source for scripts/extract_session_signals.py (lint section 8 and phase smoke). Keys of 'transcripts' are fixture file names; run_id defaults to the file stem unless a session_id is given.",
+  "extractor_version": 1,
+  "transcripts": {
+    "a1b2c3d4-0000-4000-8000-000000000001.jsonl": {
+      "run_id": "a1b2c3d4-0000-4000-8000-000000000001",
+      "outcome": "interrupted",
+      "human_interventions": 2,
+      "counts": {
+        "user-interrupt": 2,
+        "hook-denial": 1,
+        "tool-error": 2,
+        "api-error": 2,
+        "compaction": 1,
+        "correction-candidate": 2
+      },
+      "failure_kinds": [
+        "user-interrupt",
+        "hook-denial",
+        "tool-error",
+        "api-error"
+      ],
+      "signals_truncated": false,
+      "started_at": "2027-01-01T10:00:01.000Z",
+      "ts": "2027-01-01T10:00:19.000Z",
+      "redacted_min": 1
+    },
+    "a1b2c3d4-0000-4000-8000-000000000002.jsonl": {
+      "run_id": "a1b2c3d4-0000-4000-8000-000000000002",
+      "outcome": "completed",
+      "human_interventions": 0,
+      "counts": {
+        "user-interrupt": 0,
+        "hook-denial": 0,
+        "tool-error": 0,
+        "api-error": 0,
+        "compaction": 0,
+        "correction-candidate": 0
+      },
+      "failure_kinds": [],
+      "signals_truncated": false,
+      "started_at": "2027-01-01T11:00:01.000Z",
+      "ts": "2027-01-01T11:00:04.000Z",
+      "redacted_min": 0
+    }
+  }
+}
