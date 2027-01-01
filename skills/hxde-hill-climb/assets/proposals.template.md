@@ -4,7 +4,7 @@
 > 採納的提案請走 `/hxde-flow` 實作（系統用自己改進自己）。
 
 - Window: <起始 watermark> → <本輪結束時間>
-- Runs analyzed: <N>（其中失敗 <M>）
+- Runs analyzed: <N>（其中失敗 <M>）；Sessions analyzed: <S>（window_sessions）
 - Metrics 趨勢: <一句話，對照上一輪>
 
 ---
@@ -21,7 +21,7 @@
 - **診斷**: <什麼系統性問題>
 - **Trace 證據**: <run_ids，例 `2026-06-20-x-01`, `2026-06-22-y-03`（4/9 Full run）>
 - **失敗 tag**: `<taxonomy tag>`
-- **改進目標**: <build skill / point rubric / stage contract / team skill / verify / memory>
+- **改進目標**: <build skill / point rubric / stage contract / team skill / verify / memory / enforcement>
 - **建議改動**: <具體要改什麼>
 - **驗證方式**: <skill-eval 跑 case X / 重新 point 歷史 intake / skill-audit 靜態檢查>
 - **採納?**: [ ] 採納 → 轉 `/hxde-flow` intake　[ ] 暫不　[ ] 否決（原因: ____）
