@@ -18,7 +18,7 @@
 - **以 Hook 為底層閘門，不依賴 AI 自律**：藉由 `PreToolUse` Hook，在 `points/*.md` 產出前強制阻擋 `Edit` 與 `Write` 動作。這道防線是實作在底層 Harness 上，而不是靠寄望模型會乖乖遵守的 Prompt。
 - **階段獨立隔離，工具權限白名單化**：每個標準階段都在全新的 Subagent 中執行，並嚴格限縮工具清單（例如 verify 與 review 無權修改檔案，僅 ship 具備 push 權限）。階段交接一律透過 `handoffs/` 的 Artifact 傳遞。
 - **原生內建 Git 生命週期**：Flow-inline 的 `pre-build` 與 `post-build` 會自動建立對應分支，並在 Gate 驗證通過後自動完成 Commit，全程對齊 `git-conventions` 規範。
-- **運行足跡追蹤與自我演進**：每次執行皆會寫入 Trace 紀錄至 `.hxde/traces/runs.jsonl`。結合 `/hxde-trigger-dispatch` 將 CI/PR 事件轉為 Flow Intake，並透過 `/hxde-hill-climb` 從 Trace 中反思並萃取出系統性缺陷與改進提案——所有變更一律由人工把關。
+- **運行足跡追蹤與自我演進**：每次執行皆會寫入 Trace 紀錄至 `.hxde/traces/runs.jsonl`；一般對話結束時也會寫 session trace 到 `.hxde/traces/sessions.jsonl`（由 `hooks/capture-session.sh` 負責）。結合 `/hxde-trigger-dispatch` 將 CI/PR 事件轉為 Flow Intake，透過 `/hxde-hill-climb` 從 Trace 中反思並萃取出系統性缺陷與改進提案，知識缺口則交給 `/memory-engineering` 處理——所有變更一律由人工把關。
 - **資料驅動的即時狀態看板**：`.hxde/status.html` 以互動式 DAG 與看板呈現當前所有的 Flow，並在每個 Subagent 結束時由 Hook 自動刷新渲染。這是磁碟真實狀態的機械化投影，絕不允許手動編輯。
 
 ## 工作流程
@@ -62,7 +62,7 @@ claude plugin list   # 確認安裝
 claude --plugin-dir /path/to/hxde
 ```
 
-不需要任何環境變數——閘門、subagent 殼與 hooks 全部隨 plugin 發布（`HXDE_SKIP_POINT_GATE` 只作為 escape hatch 存在）。
+不需要任何環境變數——閘門、subagent 殼與 hooks 全部隨 plugin 發布（`HXDE_SKIP_POINT_GATE` 與 `HXDE_SKIP_SESSION_CAPTURE` 只作為 escape hatch 存在）。
 
 ## 使用方式
 
@@ -102,10 +102,12 @@ hxde（本 repo）                               consumer 專案
 │   spec / plan / build / verify /   │     │   ├── my-team-review/...     │
 │   review / ship——各附工具範圍      │     │   └── my-team-ship/...       │
 │                                    │     │                              │
-│ hooks/    PreToolUse + SubagentStop│     │   # 可選：替換 flow-inline   │
-│   require-point.sh  (gate)         │     │   # 預設                     │
+│ hooks/    PreToolUse, SubagentStop,│     │   # 可選：替換 flow-inline   │
+│           SessionEnd               │     │   # 預設                     │
+│   require-point.sh  (gate)         │     │                              │
 │   auto-commit.sh    (opt-in)       │     │   ├── my-team-pre-build/     │
 │   render-status.sh  (看板)         │     │   └── my-team-post-build/    │
+│   capture-session.sh (session)     │     │                              │
 │                                    │     │                              │
 │ scripts/  lint-plugin.sh、         │     │ .hxde/knowledge/   (可選)    │
 │           render_status.py         │     │ .hxde/evals/       (可選)    │
@@ -125,6 +127,7 @@ Stage 分類（standard / plugin-default / flow-inline）、各 stage 工具範�
 - **Point gate**（`PreToolUse`）——`hooks/require-point.sh` 在 `points/*.md` 報告存在前 block `Edit` / `Write` / `MultiEdit` / `NotebookEdit`。只在已啟用 hxde 的專案（存在 `.hxde/` 或 `points/` 目錄）生效；內建自我保護路徑與 escape hatch。
 - **Auto-commit**（`SubagentStop`，opt-in）——`hooks/auto-commit.sh` 只在 flow 寫入 `mode: "hook"` marker 時接管 post-build commit；否則由 flow-inline skill 處理。
 - **狀態看板**（`SubagentStop`）——`hooks/render-status.sh` 在每個 subagent 結束後重渲染 `.hxde/status.html`；非 hxde 專案靜默 no-op。
+- **Session capture**（`SessionEnd`）——`hooks/capture-session.sh` 在每個 session 結束時把失敗訊號記到 `.hxde/traces/sessions.jsonl`；只在存在 `.hxde/` 目錄時生效、永遠 exit 0，可用 `HXDE_SKIP_SESSION_CAPTURE=1` 或 `.hxde/skip-session-capture` 跳過。
 
 觸發範圍、自我保護路徑、escape hatch 與 auto-commit marker schema：[docs/hooks.md](docs/hooks.md)。
 

@@ -24,7 +24,7 @@ Plugin 透過 Claude Code 的 manifest 入口（`skills` / `commands` / `agents`
 | **hxde-audit-requirement-frontend** | 輔導工具 | — | PM 需求文件「前端視角」可譯性審計（獨立於 flow，PM/TL 主動觸發） |
 | **hxde-trigger-dispatch** | 事件層（Loop 2b） | — | 事件驅動觸發層：輪詢 CI / PR review / cron / inbox，命中時製造 intake 呼叫 `/flow`（不繞過 point） |
 | **hxde-hill-climb** | 自我改進（Loop 3） | — | 讀 Run Trace 找系統性失敗模式，產出改進提案（人工 gate，整合 skill-eval/audit 驗證） |
-| **hxde-feedback** | 事後回饋 channel | — | 使用者在 flow 結束後補記問題，append 到 `.hxde/traces/feedback.jsonl` 接回原 run，供 hill-climb 讀取 |
+| **hxde-feedback** | 事後回饋 channel | — | 使用者在 flow 或一般對話 session 結束後補記問題，append 到 `.hxde/traces/feedback.jsonl` 接回原 run，供 hill-climb 讀取 |
 | **git-conventions** | 參考庫 | — | Git 分支命名與 commit message 規範 |
 
 ### 使用者入口（Slash Commands）
@@ -68,8 +68,25 @@ Subagent description 標註「only via hxde-flow」以避免 main agent 繞過 f
 | `PreToolUse` (Edit / Write / MultiEdit / NotebookEdit) | `hooks/require-point.sh` | 沒有 `points/*.md` 就 block 編輯——強制執行「先跑 /hxde-point」 |
 | `SubagentStop` | `hooks/auto-commit.sh` | 看 `.hxde/.flow-context.json`；`mode: hook` 才接管 commit，否則由 flow-inline post-build skill 處理 |
 | `SubagentStop` | `hooks/render-status.sh` | 重新產生 `.hxde/status.html` 狀態看板（機械投影，非強制 hook；無 `.hxde/` 或 `plans/` 時靜默 no-op） |
+| `SessionEnd` | `hooks/capture-session.sh` | 一般對話結束時萃取失敗訊號，upsert 一行到 `.hxde/traces/sessions.jsonl`（非強制 hook；只認 `.hxde/`、不認 `points/`；永遠 exit 0；逃生口 `HXDE_SKIP_SESSION_CAPTURE=1` / `.hxde/skip-session-capture`） |
 
 詳細觸發範圍、自我保護路徑與 escape hatch 見 [hooks.md](hooks.md)。
+
+### Loop 資料流
+
+三種 trace 來源都寫進 `.hxde/traces/`，由 `/hxde-hill-climb` 統一讀取，再依失敗的 taxonomy tag 分流到不同的改進管道：
+
+```
+flow run ──────────────────────────────→ runs.jsonl     ─┐
+一般對話 ──→ SessionEnd hook ──────────→ sessions.jsonl ─┼─→ /hxde-hill-climb
+/hxde-feedback（事後補記）─────────────→ feedback.jsonl ─┘        │
+                                                                  ├─ skill-defect        → /skill-engineering（修 skill 文字）
+                                                                  ├─ skill-noncompliance → enforcement 提案（hook／script／gate）
+                                                                  └─ knowledge-gap       → /memory-engineering（寫入或整併記憶）
+```
+
+SessionEnd hook 即 `hooks/capture-session.sh`；`runs.jsonl` 與 `sessions.jsonl` 的 schema 見 `skills/hxde-flow/references/run-trace.md`，`feedback.jsonl` 見 `skills/hxde-feedback/SKILL.md`；
+分流規則見 `skills/hxde-hill-climb/references/hill-climb.md`。所有提案都只是建議，由使用者決定是否執行。
 
 ## Stage 分類
 
@@ -184,6 +201,8 @@ Flow 根據 point 評分自動決定流程重量，避免小任務走過重的�
 `hxde-form-activity`、`hxde-form-bdd-analysis`、`hxde-form-feature-spec`），以及一組
 獨立的 Skill Engineering 工具（`skill-engineering`、`skill-form-*`、`skill-derive-*`、
 `artifact-to-skill-engineering`）——後者的完整說明見 [`skills/README.md`](../skills/README.md)。
+另隨附 `memory-engineering`：長期記憶（auto memory、CLAUDE.md、教訓紀錄與 hill-climb 的
+knowledge-gap 提案）的盤點、體檢、整併與升級流程，見 `skills/memory-engineering/SKILL.md`。
 
 ## 參考文件
 
